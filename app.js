@@ -1,25 +1,22 @@
 /* fingertip golf — physics carried over from the TouchBack Touch Bar prototype.
    Logical units: the lane is T = 60 thick (short axis); the long axis is 60 * aspect.
-   radius R = T / 12 = 5 (half the prototype's T/6), so the ball is small in the lane. */
+   radius R = T / 18, so the ball is small in the lane. */
 (function (global) {
 'use strict';
 
-const T = 60, R = T / 12;
+const T = 60, R = T / 18;
 const BUMPER_R = 8;
 const START_ALONG = R + 2 + R * 1.4; // ball start, along the lane from the left/top end
-const FLAG_ABOVE = 25; // how far the ⛳️ flag reaches above its cup, logical units (HOLE_SCALE 1.2)
-// ⛳️ size. The dark cup in Noto's ⛳️ is only ~0.1 of the glyph height, so a cup wider than
-// the ball would need a glyph taller than the lane. 1.2 is about the largest that keeps the
-// flag inside a horizontal lane when the cup is centered across it.
-const HOLE_SCALE = 1.2;
-// dark cup of the ⛳️, in logical units, measured on Noto Color Emoji at HOLE_SCALE 1.2
-const CUP_RX = 3.45, CUP_RY = 1.75;
+// ⛳️ size, by font-size: the glyph is about 1em. ~32 CSS px on the phone lane, scales with
+// lane thickness, capped at 34 CSS px.
+const GLYPH_CSS = 32, GLYPH_CSS_MAX = 34;
+const GLYPH_REF_SCALE = 213 / 60; // phone plain lane: 213 CSS px = 60 logical
+// target = base center of the glyph. Apple's cup sits ~0.3em below the glyph's vertical
+// center, Noto's ~0.2em (measured); compromise 0.25em.
+const CUP_BELOW_CENTER = 0.25;
 const SINK_SPEED = 4.5;  // was 9
 const PULL_SPEED = 7;    // was 14
 const FLAG = '\u26F3\uFE0F';
-// Where the cup sits inside the ⛳️ glyph, as fractions of its measureText bounding box
-// (measured on Noto Color Emoji; Apple's glyph may differ slightly).
-const CUP_FX = 0.516, CUP_FY = 0.678;
 const FR = 0.986, E = 0.9;
 const BALL_COLOR = '#F4F1EB';
 const EMOJI = '"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif';
@@ -43,7 +40,7 @@ function createGame(opts) {
     vertical: false,      // long axis is y
     L: 2170,              // logical length of the long axis
     balls: [],
-    hole: { a: HOLE_START[0], c: HOLE_START[1], r: CUP_RX },
+    hole: { a: HOLE_START[0], c: HOLE_START[1] },
     bumper: null,         // {a, c, r}
     reduced: false,
   };
@@ -80,7 +77,7 @@ function createGame(opts) {
       const lo = sa + 0.35 * S.L;                 // >= 35% of the lane from the start spot
       const hi = S.L - 3 * R;                     // >= 1.5 ball diameters from the far end wall
       const a = lo + rnd() * Math.max(0, hi - lo);
-      const cLo = Math.max(3 * R, FLAG_ABOVE), cHi = T - 3 * R;
+      const cLo = Math.max(3 * R, 9), cHi = T - 3 * R;
       const c = cLo + rnd() * Math.max(0, cHi - cLo);
       const [x, y] = xy(a, c);
       if (overlapsBumper(x, y, 8)) continue;
@@ -97,7 +94,7 @@ function createGame(opts) {
   function placeInitialHole() {
     const [lo, hi] = holeRange();
     const a = Math.min(hi, Math.max(lo, HOLE_START[0] * S.L));
-    const cLo = Math.max(3 * R, S.vertical ? 3 * R : FLAG_ABOVE + 1);
+    const cLo = Math.max(3 * R, S.vertical ? 3 * R : 9);
     const c = Math.min(T - 3 * R, Math.max(cLo, HOLE_START[1] * T));
     placeHole(a, c);
   }
@@ -111,7 +108,7 @@ function createGame(opts) {
     if (S.bumper && overlapsBumper(S.hole.x, S.hole.y, 4)) {
       // hole stays; slide the bumper along the lane to the nearest free spot
       const [ha] = ac(S.hole.x, S.hole.y);
-      const need = S.bumper.r + S.hole.r + 10;
+      const need = S.bumper.r + 4 + 10;
       for (const dir of [-1, 1]) {
         const a = ha + dir * need;
         if (a > S.bumper.r + R && a < S.L - S.bumper.r - R) { const [x, y] = xy(a, 0.5 * T); S.bumper.x = x; S.bumper.y = y; break; }
@@ -181,9 +178,8 @@ function createGame(opts) {
       {
         const dx = b.x - S.hole.x, dy = b.y - S.hole.y, d = Math.hypot(dx, dy), sp = Math.hypot(b.vx, b.vy);
         // cup radius = half the cup's width (the cup is drawn as a perspective ellipse, wider than tall)
-        const sinkD = Math.max(0.5, CUP_RX - R * 0.3);
-        if (d < sinkD && sp < SINK_SPEED) { b.sink = 0.001; b.vx = b.vy = 0; continue; }
-        else if (d < CUP_RX && sp < PULL_SPEED) { b.vx -= dx * 0.02 * k; b.vy -= dy * 0.02 * k; }
+        if (d < 0.9 * R && sp < SINK_SPEED) { b.sink = 0.001; b.vx = b.vy = 0; continue; }
+        else if (d < 1.6 * R && sp < PULL_SPEED) { b.vx -= dx * 0.02 * k; b.vy -= dy * 0.02 * k; }
       }
       b.x += b.vx * k; b.y += b.vy * k;
       const f = Math.pow(FR, k); b.vx *= f; b.vy *= f;
@@ -227,29 +223,21 @@ function createGame(opts) {
     }
   }
 
-  function draw(g) {
+  function draw(g, scale) {
+    scale = scale || 1;
     const W = worldW(), H = worldH();
     g.fillStyle = '#0b0b0b'; g.fillRect(0, 0, W, H);
     if (S.bumper) {
       g.fillStyle = '#2a2825'; g.beginPath(); g.arc(S.bumper.x, S.bumper.y, S.bumper.r, 0, Math.PI * 2); g.fill();
     }
     const ball = S.balls[0];
-    if (ball && !ball.gone && ball.sink > 0) drawBall(g, ball);
+    if (ball && !ball.gone) drawBall(g, ball);   // ball always under the glyph
+    const cssFont = Math.min(GLYPH_CSS_MAX, GLYPH_CSS * scale / GLYPH_REF_SCALE);
+    const font = cssFont / scale;                 // logical units
     g.textAlign = 'center'; g.textBaseline = 'middle';
-    g.font = (34 * HOLE_SCALE) + 'px ' + EMOJI;
-    // place the glyph so the cup at the base of the flag sits on the hole center
-    let ox = 0, oy = 0;
-    const m = g.measureText ? g.measureText(FLAG) : null;
-    if (m && m.actualBoundingBoxAscent !== undefined) {
-      const bw = m.actualBoundingBoxLeft + m.actualBoundingBoxRight;
-      const bh = m.actualBoundingBoxAscent + m.actualBoundingBoxDescent;
-      ox = -m.actualBoundingBoxLeft + CUP_FX * bw;
-      oy = -m.actualBoundingBoxAscent + CUP_FY * bh;
-    } else {
-      ox = 0.02 * 34 * HOLE_SCALE; oy = 0.16 * 34 * HOLE_SCALE;
-    }
-    g.fillText(FLAG, S.hole.x - ox, S.hole.y - oy);
-    if (ball && !ball.gone && !(ball.sink > 0)) drawBall(g, ball);
+    g.font = font + 'px ' + EMOJI;
+    // middle baseline ~ glyph vertical center; put the base (cup) point on the hole center
+    g.fillText(FLAG, S.hole.x, S.hole.y - CUP_BELOW_CENTER * font);
     g.globalAlpha = 1;
   }
 
@@ -398,7 +386,7 @@ function boot() {
     g.clearRect(0, 0, canvas.width, canvas.height);
     const dpr = canvas.width / canvas.clientWidth;
     g.setTransform(dpr * scale, 0, 0, dpr * scale, 0, 0);
-    game.draw(g);
+    game.draw(g, scale);
     requestAnimationFrame(loop);
   }
 
