@@ -27,6 +27,8 @@ const FLAG_BOX_PER_EM = 128 / 109;
 const FLAG_CUP_FX = 66.76 / 128;
 const FLAG_CUP_FY = 87.33 / 128;
 const FLAG_SVG = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 128 128'> <path fill='#94A61D' d='M5.35,78.58c0.29,8.9,14.31,9.69,21.42,15c9.72,7.25,13.51,21.75,24.72,26.04s27.03,6.43,45.15,2.31 s28.43-14.81,25.38-25.71c-3.79-13.51-20.76-26.7-54.38-30.32s-51.08,1.98-54.87,3.46C8.98,70.84,5.19,73.48,5.35,78.58z'/> <path fill='#B7D118' d='M20.84,75.45c0.78,4.23,10.22,4.94,16.48,13.02s8.9,14.87,18.29,18.62 c6.59,2.64,19.15,5.8,38.89-0.33c21.75-6.76,17.44-28.13-16.48-35.26C45.89,64.74,19.69,69.19,20.84,75.45z'/> <path fill='#4A4A29' d='M67.57,81.62c-6.13-0.27-10.37,1.6-10.37,6.04c0,3.79,4.6,5.41,10.37,5.41 c6.95,0,8.84-2.98,8.75-5.59C76.22,84.51,74.08,81.91,67.57,81.62z'/> <path fill='#F7C875' d='M66.59,3.75c-1.71,0-2.44,1.08-2.44,2.35c0,1.9,0,81,0,81s0.71,1.05,2.61,1.05 c1.89,0,2.62-1.05,2.62-1.05L69.02,5.38C69.02,5.38,68.67,3.75,66.59,3.75z'/> <path fill='#FF4F28' d='M117.29,16.92c0.26,0.44-3.01,4.02-7.77,6.68c-6.13,3.43-16.96,8.21-22.37,10.28 c-5.41,2.07-10.32,3.77-13.08,5.32c-2.06,1.16-4.51,4.69-5.05,4.24c-0.28-0.24-0.32-10.59-0.43-20.36 C68.49,14.15,68.76,6,68.93,5.83c0.36-0.36,1.17-0.63,1.9,0s6.8,3.39,15.28,5.91s15.68,4.21,21.72,4.48 C113.87,16.49,117.02,16.47,117.29,16.92z'/> </svg>";
+// fraction of the swipe speed given to the ball; lower = less sensitive
+const FLICK_GAIN = 0.6;
 const SINK_SPEED = 4.5;
 const PULL_SPEED = 7;
 const FLAG = '\u26F3\uFE0F';
@@ -44,9 +46,9 @@ const EMOJI = '"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-seri
 const MONO = 'ui-monospace,Menlo,Consolas,"DejaVu Sans Mono",monospace';
 
 const COL = {
-  fairway: '#0b0b0b', rough: '#101210', green: '#121512',
-  sand: '#1c1914', sandEdge: '#24201a', water: '#0e1418', waterEdge: '#161e24',
-  tee: '#34302a', text: '#5a564f', textDim: '#45423d',
+  fairway: '#151515', rough: '#262b24', green: '#36432f',
+  sand: '#6b5e44', sandEdge: '#8d7c5c', water: '#244656', waterEdge: '#3d6a7e',
+  tee: '#8f877b', text: '#5a564f', textDim: '#45423d',
 };
 
 function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
@@ -317,8 +319,6 @@ function createGame(opts) {
 
   /* ---- sink / advance ---- */
   function onSunk() {
-    if (S.flicks === 1) emit('ace');
-    else if (S.flicks > 6) emit('many');
     if (S.mode === 'daily') { S.phase = 'dailyDone'; emit('dailyDone'); return; }
     // endless: pan so the finished cup becomes the next tee
     const next = getHole(S.n + 1);
@@ -349,6 +349,7 @@ function createGame(opts) {
   /* ---- step ---- */
   function step(k) {
     // camera pan
+    if (S.banner) S.banner.age += k;
     if (S.pan) {
       S.pan.t += k / PAN_FRAMES;
       const t = clamp(S.pan.t, 0, 1);
@@ -391,7 +392,14 @@ function createGame(opts) {
     // cup
     {
       const dx = b.u - h.cupU, dy = b.c - h.cupC, d = Math.hypot(dx, dy), sp = Math.hypot(b.vu, b.vc);
-      if (d < 0.9 * R && sp < SINK_SPEED) { b.sink = 0.001; b.vu = b.vc = 0; syncBall(b); return; }
+      if (d < 0.9 * R && sp < SINK_SPEED) {
+        b.sink = 0.001; b.vu = b.vc = 0;
+        S.banner = { n: S.n, strokes: S.flicks, age: 0, hole: h };
+        if (S.flicks === 1) emit('ace');
+        else if (S.flicks > 6) emit('many');
+        else emit({ kind: 'in', strokes: S.flicks });
+        syncBall(b); return;
+      }
       else if (d < 1.6 * R && sp < PULL_SPEED) { b.vu -= dx * 0.02 * k; b.vc -= dy * 0.02 * k; }
       // skipped over the cup: fast, close, and moving away
       if (d < 3.2 * R && sp >= SINK_SPEED && b.shot && !b.shot.skipSaid) {
@@ -435,8 +443,9 @@ function createGame(opts) {
     const lo = S.cam + R, hi = S.cam + S.L - R;
     if (b.c < R) { b.c = R; b.vc = -b.vc * E; hit(b, 0, 1, Math.abs(b.vc)); }
     if (b.c > T - R) { b.c = T - R; b.vc = -b.vc * E; hit(b, 0, 1, Math.abs(b.vc)); }
-    if (b.u < lo) { b.u = lo; b.vu = -b.vu * E; hit(b, 1, 0, Math.abs(b.vu)); }
-    if (b.u > hi) { b.u = hi; b.vu = -b.vu * E; hit(b, 1, 0, Math.abs(b.vu)); }
+    // the two ends of the view stop the ball instead of bouncing it back toward the hole
+    if (b.u < lo) { b.u = lo; if (b.vu < 0) b.vu = 0; }
+    if (b.u > hi) { b.u = hi; if (b.vu > 0) b.vu = 0; }
 
     // stopped in sand
     const sp = Math.hypot(b.vu, b.vc);
@@ -465,6 +474,97 @@ function createGame(opts) {
     g.closePath();
   }
 
+
+  /* ---- course texture: deterministic, anchored to course coords so it scrolls with the course ---- */
+  function hash2(i, j, salt) {
+    let h = Math.imul(i | 0, 374761393) ^ Math.imul(j | 0, 668265263) ^ Math.imul(salt | 0, 2246822519);
+    h = Math.imul(h ^ (h >>> 13), 1274126177);
+    return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+  }
+  // value noise, smooth, 0..1
+  function vnoise(x, y, salt) {
+    const i = Math.floor(x), j = Math.floor(y);
+    let fx = x - i, fy = y - j;
+    fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
+    const a = hash2(i, j, salt), b = hash2(i + 1, j, salt), c = hash2(i, j + 1, salt), d = hash2(i + 1, j + 1, salt);
+    return (a + (b - a) * fx) * (1 - fy) + (c + (d - c) * fx) * fy;
+  }
+  function fbm(x, y, salt) {
+    return 0.55 * vnoise(x, y, salt) + 0.3 * vnoise(x * 2.1, y * 2.1, salt + 1) + 0.15 * vnoise(x * 4.3, y * 4.3, salt + 2);
+  }
+  // Pre-rendered, seamless texture tiles in course coordinates (u along, c across).
+  // Built once per scale; drawing is just drawImage, so frames stay cheap.
+  const TILE_U = 120;                 // logical units along the course per tile
+  const tiles = {};
+  let tileKey = '';
+  function buildTile(kind, ppu) {
+    const cv = document.createElement('canvas');
+    const w = Math.max(2, Math.round(TILE_U * ppu)), h = Math.max(2, Math.round(T * ppu));
+    cv.width = w; cv.height = h;
+    const ctx = cv.getContext('2d');
+    const img = ctx.createImageData(w, h), D = img.data;
+    // periodic noise so the tile repeats without a seam along u
+    const per = TILE_U;
+    const pn = (u, c, salt, freq) => {
+      const a = u / per * Math.PI * 2;
+      const r = per * freq / (Math.PI * 2);
+      return vnoise(Math.cos(a) * r + 50, Math.sin(a) * r + c * freq + 50, salt);
+    };
+    for (let py = 0; py < h; py++) {
+      const c = (py + 0.5) / ppu;
+      for (let px = 0; px < w; px++) {
+        const u = (px + 0.5) / ppu;
+        let r, gg, b;
+        if (kind === 'fairway') {
+          const grain = hash2(px, py, 3) - 0.5;
+          const mott = 0.6 * pn(u, c, 5, 0.05) + 0.4 * pn(u, c, 6, 0.14) - 0.5;
+          // mowing stripes across the lane, soft-edged
+          const stripe = Math.tanh(Math.sin(u / 15 * Math.PI * 2) * 2.2);
+          const v = 25 + grain * 10 + mott * 8 + stripe * 3.2;
+          r = v; gg = v + 1.2; b = v - 1.2;
+        } else if (kind === 'rough') {
+          const grain = hash2(px, py, 7) - 0.5;
+          const clump = pn(u, c, 9, 0.25) - 0.5;
+          const v = 41 + grain * 16 + clump * 12;
+          r = v - 3; gg = v + 3; b = v - 5;
+        } else if (kind === 'green') {
+          const grain = hash2(px, py, 13) - 0.5;
+          const v = 56 + grain * 7 + (pn(u, c, 14, 0.3) - 0.5) * 5;
+          r = v - 9; gg = v + 5; b = v - 13;
+        } else if (kind === 'sand') {
+          const grain = hash2(px, py, 23) - 0.5;
+          const fine = hash2(px >> 1, py >> 1, 24) - 0.5;
+          // faint rake lines running across the lane, slightly wavering
+          const rake = Math.sin((c * 1.15 + 0.9 * (pn(u, c, 21, 0.07) - 0.5)) * Math.PI * 2 * 0.55);
+          const v = 101 + grain * 20 + fine * 8 + rake * 5;
+          r = v; gg = v * 0.9; b = v * 0.68;
+        } else { // water
+          const rip = Math.sin((u * 0.32 + 1.4 * (pn(u, c, 31, 0.05) - 0.5)) * Math.PI * 2 * 0.5);
+          const rip2 = pn(u, c, 33, 0.25) - 0.5;
+          const glint = Math.pow(Math.max(0, rip), 3);
+          const v = 62 + glint * 16 + rip2 * 7;
+          r = v * 0.40; gg = v * 0.76; b = v;
+        }
+        const o = (py * w + px) * 4;
+        D[o] = r; D[o + 1] = gg; D[o + 2] = b; D[o + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    return cv;
+  }
+  function paintTexture(g, kind, uLo, uHi) {
+    const m = g.getTransform();
+    const ppu = Math.max(1, Math.min(6, Math.hypot(m.a, m.b)));
+    const key = ppu.toFixed(2);
+    if (key !== tileKey) { for (const k in tiles) delete tiles[k]; tileKey = key; }
+    const tile = tiles[kind] || (tiles[kind] = buildTile(kind, ppu));
+    const first = Math.floor(uLo / TILE_U) * TILE_U;
+    g.save();
+    g.imageSmoothingEnabled = true;
+    for (let u = first; u < uHi; u += TILE_U) g.drawImage(tile, u, 0, TILE_U, T);
+    g.restore();
+  }
+
   function draw(g, scale) {
     scale = scale || 1;
     const W = worldW(), H = worldH();
@@ -478,9 +578,23 @@ function createGame(opts) {
 
     const uLo = S.cam - 5, uHi = S.cam + S.L + 5;
     // rough strips along the long edges
-    g.fillStyle = COL.rough;
-    g.fillRect(uLo, 0, uHi - uLo, ROUGH_W);
-    g.fillRect(uLo, T - ROUGH_W, uHi - uLo, ROUGH_W);
+    // fairway texture over the flat fill
+    g.save(); g.beginPath(); g.rect(uLo, 0, uHi - uLo, T); g.clip();
+    paintTexture(g, 'fairway', uLo, uHi);
+    g.restore();
+
+    // rough along the long edges: straight band that fades into the fairway
+    for (const side of [0, 1]) {
+      g.save(); g.beginPath();
+      const rw = ROUGH_W * 1.6;
+      if (side) g.rect(uLo, T - rw, uHi - uLo, rw); else g.rect(uLo, 0, uHi - uLo, rw);
+      g.clip();
+      paintTexture(g, 'rough', uLo, uHi);
+      const grd = side ? g.createLinearGradient(0, T - rw, 0, T) : g.createLinearGradient(0, rw, 0, 0);
+      grd.addColorStop(0, 'rgba(21,21,21,0.85)'); grd.addColorStop(1, 'rgba(21,21,21,0)');
+      g.fillStyle = grd; g.fillRect(uLo, side ? T - rw : 0, uHi - uLo, rw);
+      g.restore();
+    }
 
     const vis = [];
     for (const k of [S.n - 1, S.n, S.n + 1, S.n + 2]) { const h = S.holes[k]; if (h && !vis.includes(h)) vis.push(h); }
@@ -488,16 +602,37 @@ function createGame(opts) {
     // greens
     for (const h of vis) {
       if (h.cupU < uLo - GREEN_R || h.cupU > uHi + GREEN_R) continue;
-      const grd = g.createRadialGradient(h.cupU, h.cupC, GREEN_R * 0.2, h.cupU, h.cupC, GREEN_R);
-      grd.addColorStop(0, COL.green); grd.addColorStop(0.75, COL.green); grd.addColorStop(1, 'rgba(18,21,18,0)');
-      g.fillStyle = grd; g.beginPath(); g.arc(h.cupU, h.cupC, GREEN_R, 0, Math.PI * 2); g.fill();
+      g.save();
+      g.beginPath();
+      const gn = 28;
+      for (let i = 0; i <= gn; i++) {
+        const a = i / gn * Math.PI * 2;
+        const k = 0.82 + 0.3 * vnoise(Math.cos(a) * 1.6 + h.n * 3.1, Math.sin(a) * 1.6, 51);
+        const x = h.cupU + Math.cos(a) * GREEN_R * k, y = h.cupC + Math.sin(a) * GREEN_R * k * 0.9;
+        if (i === 0) g.moveTo(x, y); else g.lineTo(x, y);
+      }
+      g.closePath(); g.clip();
+      paintTexture(g, 'green', uLo, uHi);
+      g.restore();
     }
     // hazards
     for (const h of vis) for (const z of h.hazards) {
       if (z.b.u1 < uLo || z.b.u0 > uHi) continue;
-      blobPath(g, z.pts);
-      g.fillStyle = z.type === 'sand' ? COL.sand : COL.water; g.fill();
-      g.lineWidth = 0.35; g.strokeStyle = z.type === 'sand' ? COL.sandEdge : COL.waterEdge; g.stroke();
+      g.save();
+      blobPath(g, z.pts); g.clip();
+      paintTexture(g, z.type === 'sand' ? 'sand' : 'water', uLo, uHi);
+      // soft inner shading instead of an outline: sand darker toward its rim (a dug-out bunker),
+      // water darker in the middle
+      const cu = (z.b.u0 + z.b.u1) / 2, cc = (z.b.c0 + z.b.c1) / 2;
+      const rad = Math.max(z.b.u1 - z.b.u0, z.b.c1 - z.b.c0) / 2;
+      const rg = g.createRadialGradient(cu, cc, rad * 0.25, cu, cc, rad * 1.05);
+      if (z.type === 'sand') {
+        rg.addColorStop(0, 'rgba(255,240,205,0.06)'); rg.addColorStop(0.7, 'rgba(40,32,18,0.05)'); rg.addColorStop(1, 'rgba(30,24,12,0.38)');
+      } else {
+        rg.addColorStop(0, 'rgba(4,12,18,0.35)'); rg.addColorStop(0.75, 'rgba(4,12,18,0.08)'); rg.addColorStop(1, 'rgba(150,190,205,0.10)');
+      }
+      g.fillStyle = rg; g.fillRect(z.b.u0 - 1, z.b.c0 - 1, z.b.u1 - z.b.u0 + 2, z.b.c1 - z.b.c0 + 2);
+      g.restore();
     }
     // tee markers: a tiny pair of dots across the lane, either side of the tee spot
     for (const h of vis) {
@@ -512,7 +647,7 @@ function createGame(opts) {
 
     // ball (under the glyph)
     const ball = S.balls[0];
-    if (ball && !ball.gone) drawBall(g, ball);
+    if (ball && !ball.gone) { drawClub(g, ball, performance.now()); drawBall(g, ball); }
 
     // current cup glyph; during/after a daily finish it's still the current one
     const cssFont = Math.min(GLYPH_CSS_MAX, GLYPH_CSS * scale / GLYPH_REF_SCALE);
@@ -531,6 +666,7 @@ function createGame(opts) {
     }
 
     drawCorner(g, scale, W);
+    drawBanner(g, scale, W, H);
     g.globalAlpha = 1;
   }
 
@@ -581,9 +717,170 @@ function createGame(opts) {
     const px = Math.min(10, 9.5 * scale / GLYPH_REF_SCALE + 1);
     const fs = px / scale;
     g.font = fs + 'px ' + MONO;
-    g.fillStyle = COL.textDim;
-    g.textAlign = 'right'; g.textBaseline = 'top';
-    g.fillText(S.mode === 'daily' ? 'today' : 'hole ' + S.n, W - fs * 0.8, fs * 0.7);
+    g.fillStyle = '#cfc8bc';
+    // top-left: the far end is where a ball that runs past the hole comes to rest
+    g.textAlign = 'left'; g.textBaseline = 'top';
+    g.fillText(S.mode === 'daily' ? 'today' : 'hole ' + S.n, fs * 0.8, fs * 0.7);
+  }
+
+  /* ---- sunk banner: "in." with the flicks it took, centered just below the green ---- */
+  function drawBanner(g, scale, W, H) {
+    const bn = S.banner;
+    if (!bn) return;
+    const fadeIn = Math.min(1, bn.age / 6);
+    const fadeOut = S.pan ? Math.max(0, 1 - Math.max(0, S.pan.t - 0.55) / 0.4) : 1;
+    const alpha = fadeIn * fadeOut;
+    if (alpha <= 0.01) { if (S.pan && S.pan.t >= 0.9) S.banner = null; return; }
+    const h = bn.hole;
+    const [x, y] = cxy(h.cupU, h.cupC);
+    const px = 17 * Math.min(1.15, Math.max(0.9, scale / GLYPH_REF_SCALE));
+    const fs = px / scale;
+    const strokes = bn.strokes;
+    const line2 = strokes === 1 ? 'one flick.' : strokes + ' flicks.';
+    const rise = (1 - fadeIn) * fs * 0.6;   // small settle upward as it appears
+    g.save();
+    g.globalAlpha = alpha;
+    g.font = fs + 'px ' + MONO;
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    let tx = x, ty;
+    if (S.vertical) {
+      ty = y + GREEN_R * 1.05 + fs * 1.5 + rise;
+    } else {
+      // horizontal lane is short: sit beside the green, on the side with more room
+      const gap = GREEN_R * 1.15 + fs * 0.8;
+      const w2 = Math.max(g.measureText('in.').width, g.measureText(line2).width * 0.82);
+      tx = x - gap - w2 / 2;
+      if (tx - w2 / 2 < fs) tx = x + gap + w2 / 2;
+      ty = y - fs * 0.55 + rise;
+    }
+    g.fillStyle = '#f4efe6';
+    g.fillText('in.', tx, ty);
+    g.fillStyle = '#d2cbc0';
+    g.font = (fs * 0.82) + 'px ' + MONO;
+    g.fillText(line2, tx, ty + fs * 1.3);
+    g.restore();
+    g.globalAlpha = 1;
+  }
+
+
+  /* ---- club: a slim blade putter behind the ball. Shown while the ball waits; fades out once it rolls. ---- */
+  const club = { ang: null, swing: 0, last: 0, vis: 1, mirror: 1, wantMirror: 1 };
+  function strokeAngle() {
+    const [fx, fy] = vxy(1, 0);
+    return Math.atan2(fy, fx);
+  }
+  // club outline in its own frame: +x is the stroke direction, the head sits behind the ball at -x,
+  // the shaft leaves the heel on the +y side
+  const CLUB_PTS = (() => {
+    const gap = R + 0.9, depth = 1.05, half = 2.9;
+    const face = -gap, back = face - depth;
+    const hx = (face + back) / 2 - 0.2, hy = half - 0.2;
+    return [[face, -half], [face, half], [back, -half], [back, half],
+      [hx, hy], [hx - 1.6, hy + 2.2], [hx - 2.6, hy + 9.5]];
+  })();
+  // Resting club always stands behind the ball on the line from the hole through the ball,
+  // so the face points at the hole, even when the ball is parked past the hole or at the far end.
+  // The shaft keeps its usual lifted side: right in portrait, below in landscape.
+  // It may stick out past the lane into the black margin; the canvas is padded for that.
+  function restingClubPose(b) {
+    const fallback = strokeAngle();
+    let du = S.hole.u - b.u, dc = S.hole.c - b.c;
+    if (Math.hypot(du, dc) < R * 1.2) { du = 1; dc = 0; }
+    const [tx, ty] = vxy(du, dc);
+    const want = Math.atan2(ty, tx);
+    const a = Number.isFinite(want) ? want : fallback;
+    const tip = CLUB_PTS[CLUB_PTS.length - 1];
+    const ca = Math.cos(a), sa = Math.sin(a);
+    const shaft = mir => {
+      const ly = tip[1] * mir;
+      return [tip[0] * ca - ly * sa, tip[0] * sa + ly * ca];
+    };
+    const pref = S.vertical ? [1, 0] : [0, 1];
+    const s1 = shaft(1), sm = shaft(-1);
+    const mirror = (sm[0] * pref[0] + sm[1] * pref[1]) > (s1[0] * pref[0] + s1[1] * pref[1]) ? -1 : 1;
+    return { ang: a, mirror };
+  }
+  // Swiping does not turn the club. It keeps facing the hole.
+  function setClubAim() {}
+  function swingClub() { club.swing = 1; }
+  function drawClub(g, b, t) {
+    const dt = club.last ? Math.min(3, (t - club.last) / 16.7) : 1;
+    club.last = t;
+    if (club.swing > 0) club.swing = Math.max(0, club.swing - dt / 22);
+    const moving = Math.hypot(b.vu, b.vc) > 0.15;
+    const want = moving ? 0 : 1;
+    club.vis += (want - club.vis) * Math.min(1, dt / (want ? 9 : 2.5));
+    const pose = restingClubPose(b);
+    const base = pose.ang;
+    if (club.ang === null) club.ang = base;
+    if (!moving && club.swing === 0) {
+      // settle back to addressing the hole once the ball has stopped
+      club.wantMirror = pose.mirror;
+      let d = base - club.ang;
+      d = Math.atan2(Math.sin(d), Math.cos(d));
+      club.ang += d * Math.min(1, dt / 10);
+    }
+    let alpha = (b.fade === undefined ? 1 : b.fade) * (b.sink > 0 ? 1 - b.sink : 1);
+    if (b.water > 0) alpha *= 1 - b.water;
+    alpha *= club.vis;
+    if (alpha <= 0.01) return;
+    const a = club.ang;
+    // swing: small pull-back, then through
+    const sw = club.swing;
+    const push = sw > 0.7 ? -(sw - 0.7) / 0.3 * 1.0 : Math.sin((0.7 - sw) / 0.7 * Math.PI) * 1.3;
+    g.save();
+    g.globalAlpha = alpha;
+    club.mirror = club.wantMirror;
+    g.translate(b.x, b.y);
+    g.rotate(a);
+    g.scale(1, club.mirror);
+    const gap = R + 0.9 - push;
+    const depth = 1.05;           // head thickness along the stroke
+    const half = 2.9;             // half length of the blade across
+    const face = -gap;
+    const back = face - depth;
+    // blade: thin, with softly rounded toe and heel
+    const grad = g.createLinearGradient(face, 0, back, 0);
+    grad.addColorStop(0, '#d9d3c8');
+    grad.addColorStop(1, '#8e887d');
+    g.fillStyle = grad;
+    g.beginPath();
+    const rr = 0.35;
+    g.moveTo(face - rr, -half);
+    g.lineTo(face, -half + rr);
+    g.lineTo(face, half - rr);
+    g.lineTo(face - rr, half);
+    g.lineTo(back + rr, half);
+    g.quadraticCurveTo(back, half, back, half - rr);
+    g.lineTo(back, -half + rr);
+    g.quadraticCurveTo(back, -half, back + rr, -half);
+    g.closePath();
+    g.fill();
+    // alignment line on the blade, centered
+    g.strokeStyle = 'rgba(30,28,25,0.6)';
+    g.lineWidth = 0.18;
+    g.beginPath(); g.moveTo(face + 0.05, 0); g.lineTo(back - 0.05, 0); g.stroke();
+    // shaft leaves the heel and runs sideways toward the player, across the lane
+    const hx = (face + back) / 2 - 0.2, hy = half - 0.2;
+    g.strokeStyle = '#8d877c';
+    g.lineWidth = 0.48;
+    g.lineCap = 'round';
+    g.beginPath(); g.moveTo(hx, hy); g.quadraticCurveTo(hx - 0.9, hy + 0.9, hx - 1.6, hy + 2.2); g.stroke();
+    const sx0 = hx - 1.6, sy0 = hy + 2.2;
+    const sx1 = hx - 2.6, sy1 = hy + 9.5;
+    const sg = g.createLinearGradient(sx0, sy0, sx1, sy1);
+    sg.addColorStop(0, '#c9c3b8'); sg.addColorStop(1, '#8f897e');
+    g.strokeStyle = sg;
+    g.lineWidth = 0.36;
+    g.beginPath(); g.moveTo(sx0, sy0); g.lineTo(sx1, sy1); g.stroke();
+    g.strokeStyle = '#5c574f';
+    g.lineWidth = 0.72;
+    g.beginPath();
+    g.moveTo(sx1 + (sx0 - sx1) * 0.28, sy1 + (sy0 - sy1) * 0.28);
+    g.lineTo(sx1, sy1);
+    g.stroke();
+    g.restore();
+    g.globalAlpha = 1;
   }
 
   function drawBall(g, b) {
@@ -610,10 +907,11 @@ function createGame(opts) {
     if (!canPlay()) return;
     const p0 = hist[0], p1 = hist[hist.length - 1], dt = (p1[2] - p0[2]) || 16;
     let [la, lc] = vac((p1[0] - p0[0]) / dt * 16.7, (p1[1] - p0[1]) / dt * 16.7);
-    la = clamp(la, -80, 80);
-    lc = lc * 3;
-    if (Math.abs(lc) < Math.abs(la) * 0.15) lc = (rnd() < .5 ? -1 : 1) * Math.abs(la) * (0.2 + rnd() * 0.3);
-    lc = clamp(lc, -40, 40);
+    la = clamp(la * FLICK_GAIN, -80, 80);
+    lc = lc * 1.3;
+    // tiny random sideways only, so a straight swipe stays nearly straight (was 0.2-0.5 of the forward speed)
+    if (Math.abs(lc) < Math.abs(la) * 0.15) lc = (rnd() < .5 ? -1 : 1) * Math.abs(la) * (0.05 + rnd() * 0.05);
+    lc = clamp(lc * FLICK_GAIN, -40, 40);
     b.vu = la; b.vc = lc;
     countFlick(b);
     syncBall(b);
@@ -652,7 +950,7 @@ function createGame(opts) {
 
   return {
     S, step, draw, setGeometry, startRun, getHole, surfaceAt, hazardAt, frictionAt,
-    flick, flickFromHistory, pickBall, cxy, courseOf, xy, ac, vxy, vac, worldW, worldH,
+    flick, flickFromHistory, pickBall, setClubAim, swingClub, cxy, courseOf, xy, ac, vxy, vac, worldW, worldH,
     camForTee, syncAll, windArrow,
   };
 }
@@ -687,6 +985,8 @@ function boot() {
 
   const DEFAULT_NOTE = 'flick a ball. there is a hole. no score. obviously.';
   let scale = 1;
+  let clubPadPx = 0;
+  const CLUB_PAD_UNITS = 14;   // room outside the lane so a club aimed at the hole is not cut off
 
   // endless progress
   let climb = loadClimb();
@@ -757,12 +1057,14 @@ function boot() {
     const [w, h] = computeLaneSize(vertical);
     lane.style.width = w + 'px';
     lane.style.height = h + 'px';
-    const cw = canvas.clientWidth, ch = canvas.clientHeight;
-    const dpr = Math.min(global.devicePixelRatio || 1, 3);
-    canvas.width = Math.round(cw * dpr);
-    canvas.height = Math.round(ch * dpr);
+    const cw = lane.clientWidth, ch = lane.clientHeight;
     const short = vertical ? cw : ch;
     scale = short / T;
+    clubPadPx = Math.ceil(CLUB_PAD_UNITS * scale);
+    lane.style.setProperty('--club-pad', clubPadPx + 'px');
+    const dpr = Math.min(global.devicePixelRatio || 1, 3);
+    canvas.width = Math.round((cw + 2 * clubPadPx) * dpr);
+    canvas.height = Math.round((ch + 2 * clubPadPx) * dpr);
     const L = (vertical ? ch : cw) / scale;
     if (first) {
       game.S.vertical = vertical; game.S.L = L;
@@ -784,7 +1086,7 @@ function boot() {
   function showCaption(text, hold) {
     clearTimeout(capTimer); clearTimeout(capFade);
     if (sticky && text !== sticky) return;       // daily-done line stays
-    if (!text) { captionEl.classList.remove('show'); captionEl.textContent = DEFAULT_NOTE; captionEl.classList.add('base'); return; }
+    if (!text) { captionEl.textContent = DEFAULT_NOTE; captionEl.classList.add('base', 'show'); return; }
     captionEl.classList.remove('base');
     captionEl.textContent = text;
     captionEl.classList.add('show');
@@ -808,6 +1110,7 @@ function boot() {
         climbLink.hidden = false;
         continue;
       }
+      if (e && e.kind === 'in') { showCaption('in. ' + e.strokes + ' flicks.'); continue; }
       if (CAPTIONS[e]) showCaption(pickCaption(e));
     }
   }
@@ -847,35 +1150,75 @@ function boot() {
   let drag = null;
   let lastActive = performance.now(), idleSaid = false;
   function pos(e) {
-    const r = canvas.getBoundingClientRect();
+    const r = lane.getBoundingClientRect();
     return [(e.clientX - r.left) / scale, (e.clientY - r.top) / scale];
   }
-  canvas.addEventListener('pointerdown', e => {
+  // Swipe anywhere on the page: the direction of the swipe is the direction of the shot.
+  // No need to start on the ball.
+  const isLink = e => !!(e.target && e.target.closest && e.target.closest('a,button'));
+  // A swipe anywhere, even starting on a link, strikes the ball. A plain tap on a link still opens it.
+  let suppressClick = false;
+  doc.addEventListener('pointerdown', e => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
-    e.preventDefault();
+    const link = isLink(e);
+    if (!link && e.cancelable) e.preventDefault();
     lastActive = performance.now(); idleSaid = false;
     const [x, y] = pos(e);
-    const b = game.pickBall(x, y, 44 / scale);
+    const b = S.balls[0];
     if (!b) return;
-    drag = { b, h: [[x, y, performance.now()]] };
-    try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+    drag = { b, link, cx: e.clientX, cy: e.clientY, far: 0, h: [[x, y, performance.now()]] };
+    if (!link) { try { doc.documentElement.setPointerCapture(e.pointerId); } catch (_) {} }
   });
-  canvas.addEventListener('pointermove', e => {
-    if (!drag) return;
+  // Desktop trackpad / mouse: a quick slide of the cursor across the ball, with no button
+  // pressed, flicks it too. Touch screens keep the press-and-flick gesture.
+  let glide = [], glideLock = 0;
+  const GLIDE_MIN_SPEED = 1.0;   // logical units per frame (~220 CSS px/s on desktop)
+  function glideMove(e) {
+    if (e.pointerType === 'touch' || e.buttons) { glide = []; return; }
     const [x, y] = pos(e), t = performance.now();
+    glide.push([x, y, t]);
+    glide = glide.filter(p => t - p[2] < 120);
+    if (glide.length < 3 || t < glideLock) return;
+    const p0 = glide[0], p1 = glide[glide.length - 1], dt = p1[2] - p0[2];
+    if (dt < 16) return;
+    const speed = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]) / dt * 16.7;
+    if (speed < GLIDE_MIN_SPEED) return;
+    const b = S.balls[0];
+    if (!b) return;
+    const before = S.flicks;
+    game.setClubAim(glide);
+    game.flickFromHistory(b, glide);
+    if (S.flicks !== before) { lastActive = t; idleSaid = false; game.swingClub(); }
+    glideLock = t + 450;
+    glide = [];
+  }
+  doc.addEventListener('pointermove', e => {
+    if (!drag) { glideMove(e); return; }
+    const [x, y] = pos(e), t = performance.now();
+    drag.far = Math.max(drag.far, Math.hypot(e.clientX - drag.cx, e.clientY - drag.cy));
     drag.h.push([x, y, t]);
     const recent = drag.h.filter(p => t - p[2] < 80);
     drag.h = recent.length >= 2 ? recent : drag.h.slice(-2);
+    game.setClubAim(drag.h);
   });
   function release() {
     if (!drag) return;
+    const d = drag; drag = null;
+    if (d.link && d.far < 10) return;   // a tap on a link: let the link do its job
+    if (d.link) suppressClick = true;
     const before = S.flicks;
-    game.flickFromHistory(drag.b, drag.h);
-    if (S.flicks !== before) { lastActive = performance.now(); idleSaid = false; }
-    drag = null;
+    game.setClubAim(d.h);
+    game.flickFromHistory(d.b, d.h);
+    if (S.flicks !== before) { lastActive = performance.now(); idleSaid = false; game.swingClub(); }
   }
-  canvas.addEventListener('pointerup', release);
-  canvas.addEventListener('pointercancel', () => { drag = null; });
+  doc.addEventListener('click', e => {
+    if (!suppressClick) return;
+    suppressClick = false;
+    e.preventDefault(); e.stopPropagation();
+  }, true);
+  doc.addEventListener('pointerup', release);
+  doc.addEventListener('pointercancel', () => { drag = null; });
+  doc.addEventListener('pointerleave', () => { glide = []; });
 
   let last = performance.now();
   function loop(t) {
@@ -890,7 +1233,7 @@ function boot() {
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.clearRect(0, 0, canvas.width, canvas.height);
     const dpr = canvas.width / canvas.clientWidth;
-    g.setTransform(dpr * scale, 0, 0, dpr * scale, 0, 0);
+    g.setTransform(dpr * scale, 0, 0, dpr * scale, dpr * clubPadPx, dpr * clubPadPx);
     game.draw(g, scale);
     requestAnimationFrame(loop);
   }
