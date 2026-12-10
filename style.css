@@ -1,7 +1,7 @@
 /* fingertip golf — black, quiet, monospace */
 :root{--ink:#6b665e;--ink-dim:#4a4741;--lane:#151515;--edge:#222}
 *{box-sizing:border-box;cursor:url("data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7") 0 0, none !important}
-html,body{margin:0;padding:0;background:#000;color:var(--ink);overflow:hidden;height:100%;touch-action:none;cursor:url("data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7") 0 0, none}
+html,body{margin:0;padding:0;background:#000;color:var(--ink);overflow:clip;overscroll-behavior:none;height:100%;touch-action:none;cursor:url("data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7") 0 0, none}
 body{
   min-height:100vh;min-height:100svh;
   display:flex;flex-direction:column;

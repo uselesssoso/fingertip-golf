@@ -1220,6 +1220,35 @@ function boot() {
   doc.addEventListener('pointercancel', () => { drag = null; });
   doc.addEventListener('pointerleave', () => { glide = []; });
 
+  // Mac trackpad two-finger swipe is a wheel event, not a pointer move.
+  // Horizontal two-finger swipes are also the browser back/forward gesture.
+  // Treat the swipe as a shot. On macOS natural scrolling the wheel delta is
+  // opposite the finger, so flip it: fingers to the right send the ball right.
+  let wheelAccX = 0, wheelAccY = 0, wheelT0 = 0, wheelLock = 0;
+  doc.addEventListener('wheel', e => {
+    if (e.cancelable) e.preventDefault();
+    const t = performance.now();
+    if (t < wheelLock) return;
+    if (!wheelT0 || t - wheelT0 > 180) { wheelAccX = 0; wheelAccY = 0; wheelT0 = t; }
+    wheelAccX += -e.deltaX;
+    wheelAccY += -e.deltaY;
+    const dist = Math.hypot(wheelAccX, wheelAccY);
+    if (dist < 28) return;
+    const b = S.balls[0];
+    if (!b) return;
+    const dt = Math.max(16, t - wheelT0);
+    const hist = [
+      [0, 0, t - dt],
+      [wheelAccX / scale, wheelAccY / scale, t]
+    ];
+    const before = S.flicks;
+    game.flickFromHistory(b, hist);
+    if (S.flicks !== before) { lastActive = t; idleSaid = false; game.swingClub(); }
+    wheelLock = t + 450;
+    wheelAccX = wheelAccY = 0; wheelT0 = 0;
+  }, { passive: false });
+
+
   let last = performance.now();
   function loop(t) {
     const k = Math.min(3, (t - last) / 16.7); last = t;
